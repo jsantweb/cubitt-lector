@@ -30,7 +30,9 @@
 <section>
   <h2>1 · Conexión</h2>
   <div id="support"></div>
-  <button id="btnConnect">Conectar con el reloj</button>
+  <button id="btnConnect">Conectar (buscar solo el reloj)</button>
+  <button id="btnConnectAll" style="background:#1a1a28;border-style:dashed">Mostrar todos los dispositivos</button>
+  <p class="sub" style="margin:8px 0 0">Usa el primer botón. Si la lista sale vacía, usa el de abajo y elige tu reloj (si no tiene nombre, mira su MAC en Ajustes → Acerca de del reloj).</p>
   <div id="status">Sin conectar</div>
 </section>
 
@@ -179,19 +181,28 @@ $("support").innerHTML = navigator.bluetooth
   ? '<div class="row"><span>Bluetooth web</span><span class="ok">disponible ✓</span></div>'
   : '<div class="row"><span>Bluetooth web</span><span class="bad">NO disponible aquí. Usa Chrome en Android y abre esta página por https.</span></div>';
 $("btnConnect").disabled = !navigator.bluetooth;
+$("btnConnectAll").disabled = !navigator.bluetooth;
 
-$("btnConnect").onclick = () => guard(async () => {
+async function connectTo(opts) {
   status("Buscando…");
-  device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SVC] });
-  log("Dispositivo: " + device.name);
+  device = await navigator.bluetooth.requestDevice(opts);
+  log("Dispositivo elegido: " + (device.name || "(sin nombre)") + " [id " + device.id + "]");
   device.addEventListener("gattserverdisconnected", () => { chW = chN = null; status("Desconectado", "warn"); log("Desconectado"); refresh(); });
+  status("Conectando…");
   const gatt = await device.gatt.connect();
-  const svc = await gatt.getPrimaryService(SVC);
+  let svc;
+  try { svc = await gatt.getPrimaryService(SVC); }
+  catch (e) { throw new Error("Este dispositivo no tiene el servicio del reloj (0x0FF0). Seguramente no es el Aura, o es otro aparato. Prueba con otro de la lista."); }
   chW = await svc.getCharacteristic(CH_WRITE); chN = await svc.getCharacteristic(CH_NOTIFY);
   chN.addEventListener("characteristicvaluechanged", onNotify);
   await chN.startNotifications();
-  status("Conectado a " + device.name, "ok"); refresh();
-});
+  status("Conectado a " + (device.name || "el reloj") + " ✓", "ok"); refresh();
+}
+
+// Primario: solo aparatos que anuncian el servicio del reloj (0x0FF0) → la lista queda cortita.
+$("btnConnect").onclick = () => guard(() => connectTo({ filters: [{ services: [SVC] }], optionalServices: [SVC] }));
+// Respaldo: muestra todo (por si el reloj no anuncia el servicio en el advertisement).
+$("btnConnectAll").onclick = () => guard(() => connectTo({ acceptAllDevices: true, optionalServices: [SVC] }));
 $("btnDiag").onclick = () => guard(async () => { status("Leyendo…"); await diagnose(); status("Datos leídos ✓", "ok"); });
 $("btnCopy").onclick = async () => { try { await navigator.clipboard.writeText($("log").value); status("Registro copiado ✓", "ok"); } catch (e) { $("log").select(); } };
 </script>
