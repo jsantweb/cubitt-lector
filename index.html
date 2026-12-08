@@ -30,8 +30,9 @@
 <section>
   <h2>1 · Conexión</h2>
   <div id="support"></div>
-  <button id="btnConnect">Conectar (buscar solo el reloj)</button>
-  <button id="btnConnectAll" style="background:#1a1a28;border-style:dashed">Mostrar todos los dispositivos</button>
+  <button id="btnConnectName">① Buscar por nombre «Cubitt / Aura»</button>
+  <button id="btnConnect" style="background:#1a1a28">② Buscar por servicio del reloj</button>
+  <button id="btnConnectAll" style="background:#1a1a28;border-style:dashed">③ Mostrar todos los dispositivos</button>
   <p class="sub" style="margin:8px 0 0">Usa el primer botón. Si la lista sale vacía, usa el de abajo y elige tu reloj (si no tiene nombre, mira su MAC en Ajustes → Acerca de del reloj).</p>
   <div id="status">Sin conectar</div>
 </section>
@@ -182,6 +183,7 @@ $("support").innerHTML = navigator.bluetooth
   : '<div class="row"><span>Bluetooth web</span><span class="bad">NO disponible aquí. Usa Chrome en Android y abre esta página por https.</span></div>';
 $("btnConnect").disabled = !navigator.bluetooth;
 $("btnConnectAll").disabled = !navigator.bluetooth;
+$("btnConnectName").disabled = !navigator.bluetooth;
 
 async function connectTo(opts) {
   status("Buscando…");
@@ -199,7 +201,12 @@ async function connectTo(opts) {
   status("Conectado a " + (device.name || "el reloj") + " ✓", "ok"); refresh();
 }
 
-// Primario: solo aparatos que anuncian el servicio del reloj (0x0FF0) → la lista queda cortita.
+// Por nombre: muestra solo aparatos cuyo nombre empiece por Cubitt/Aura/etc. → aísla el reloj.
+$("btnConnectName").onclick = () => guard(() => connectTo({ filters: [
+  { namePrefix: "Cubitt" }, { namePrefix: "CUBITT" }, { namePrefix: "cubitt" },
+  { namePrefix: "Aura" }, { namePrefix: "AURA" }, { namePrefix: "Aura 2" }
+], optionalServices: [SVC] }));
+// Por servicio 0x0FF0 (si lo anuncia).
 $("btnConnect").onclick = () => guard(() => connectTo({ filters: [{ services: [SVC] }], optionalServices: [SVC] }));
 // Respaldo: muestra todo (por si el reloj no anuncia el servicio en el advertisement).
 $("btnConnectAll").onclick = () => guard(() => connectTo({ acceptAllDevices: true, optionalServices: [SVC] }));
