@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi Cubitt — Capturar botones</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background: #0d0d12; color: #e8e8ee; margin: 0; padding: 16px; line-height: 1.45; max-width: 640px; }
+  h1 { font-size: 1.2rem; margin: 0 0 4px; }
+  p.sub { color: #9a9ab0; margin: 0 0 14px; font-size: .9rem; }
+  section { background: #17171f; border: 1px solid #2a2a38; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  button { font: inherit; padding: 14px; border-radius: 10px; border: 1px solid #3a3a50; background: #23233a; color: #fff; width: 100%; margin: 4px 0; }
+  button:disabled { opacity: .4; }
+  button.mark { background: #2a1d4a; border-color: #7a5cff; font-weight: 600; font-size: 1.05rem; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #23232f; font-size: .92rem; }
+  .ok { color: #5be37d; } .bad { color: #ff6b8b; } .warn { color: #ffc24d; }
+  textarea { width: 100%; box-sizing: border-box; height: 300px; background: #0a0a0f; color: #b9f5c8; border: 1px solid #2a2a38; border-radius: 8px; font: 12px ui-monospace, monospace; padding: 8px; }
+  #status { font-weight: 600; margin: 8px 0; }
+</style>
+</head>
+<body>
+<h1>Mi Cubitt · Capturar botones 🎛️</h1>
+<p class="sub">Conéctate y deja esta página abierta. Cada vez que toques un botón o uses una función del reloj (música, buscar teléfono, cámara…), aparecerá aquí abajo. Usa el botón morado para marcar antes de cada acción.</p>
+
+<section>
+  <div id="support"></div>
+  <button id="btnName">① Buscar «Cubitt / Aura»</button>
+  <button id="btnAll" style="background:#1a1a28;border-style:dashed">② Mostrar todos</button>
+  <div id="status">Sin conectar</div>
+</section>
+
+<section>
+  <button id="btnMark" class="mark" disabled>📍 Voy a probar algo (marcar)</button>
+  <p class="sub">Toca esto, dime en voz/mente qué vas a hacer, hazlo en el reloj, y observa qué sale.</p>
+  <textarea id="log" readonly></textarea>
+  <button id="btnCopy">Copiar todo</button>
+</section>
+
+<script>
+"use strict";
+const SVC = 0x0ff0;
+const CH_NOTIFY = "00000002-0000-1000-8000-00805f9b34fb";
+const $ = id => document.getElementById(id);
+const toHex = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+let chN=null, device=null, busy=false, markn=0;
+function log(s){const t=$("log");t.value+=new Date().toISOString().slice(11,23)+" "+s+"\n";t.scrollTop=t.scrollHeight;}
+function status(s,c){$("status").textContent=s;$("status").className=c||"";}
+function refresh(){$("btnMark").disabled=!(chN&&!busy);}
+async function guard(fn){if(busy)return;busy=true;try{await fn();}catch(e){status("Error: "+e.message,"bad");log("ERROR "+e.message);}busy=false;refresh();}
+
+async function connectTo(opts){
+  status("Buscando…");
+  device=await navigator.bluetooth.requestDevice(opts);
+  log("Elegido: "+(device.name||"(sin nombre)"));
+  device.addEventListener("gattserverdisconnected",()=>{chN=null;status("Desconectado — vuelve a conectar","warn");refresh();});
+  status("Conectando…");
+  const gatt=await device.gatt.connect();
+  let svc;
+  try{svc=await gatt.getPrimaryService(SVC);}catch(e){throw new Error("No es el reloj (sin servicio 0x0FF0).");}
+  chN=await svc.getCharacteristic(CH_NOTIFY);
+  await chN.startNotifications();
+  chN.addEventListener("characteristicvaluechanged",ev=>{
+    const v=new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset+ev.target.value.byteLength));
+    log("RX "+toHex(v));
+  });
+  status("Conectado ✓ — ahora toca botones del reloj","ok");refresh();
+}
+$("support").innerHTML = navigator.bluetooth
+  ? '<div class="row"><span>Bluetooth web</span><span class="ok">disponible ✓</span></div>'
+  : '<div class="row"><span>Bluetooth web</span><span class="bad">usa Chrome en Android por https</span></div>';
+$("btnName").disabled=$("btnAll").disabled=!navigator.bluetooth;
+$("btnName").onclick=()=>guard(()=>connectTo({filters:[{namePrefix:"Cubitt"},{namePrefix:"CUBITT"},{namePrefix:"Aura"},{namePrefix:"AURA"}],optionalServices:[SVC]}));
+$("btnAll").onclick=()=>guard(()=>connectTo({acceptAllDevices:true,optionalServices:[SVC]}));
+$("btnMark").onclick=()=>{markn++;log("══════════ MARCA "+markn+" ══════════");};
+$("btnCopy").onclick=async()=>{try{await navigator.clipboard.writeText($("log").value);status("Copiado ✓","ok");}catch(e){$("log").select();}};
+</script>
+</body>
+</html>
