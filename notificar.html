@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi Cubitt — Enviar notificación</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background: #0d0d12; color: #e8e8ee; margin: 0; padding: 16px; line-height: 1.45; max-width: 640px; }
+  h1 { font-size: 1.2rem; margin: 0 0 4px; }
+  p.sub { color: #9a9ab0; margin: 0 0 14px; font-size: .9rem; }
+  section { background: #17171f; border: 1px solid #2a2a38; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  h2 { font-size: 1rem; margin: 0 0 10px; }
+  button { font: inherit; padding: 14px; border-radius: 10px; border: 1px solid #3a3a50; background: #23233a; color: #fff; width: 100%; margin: 4px 0; }
+  button:disabled { opacity: .4; }
+  button.go { background: #10391f; border-color: #2f9b52; font-weight: 600; }
+  label { display:block; font-size:.85rem; color:#9a9ab0; margin:10px 0 4px; }
+  input { width:100%; box-sizing:border-box; padding:12px; border-radius:8px; border:1px solid #2a2a38; background:#0a0a0f; color:#e8e8ee; font:inherit; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #23232f; font-size: .92rem; }
+  .ok { color: #5be37d; } .bad { color: #ff6b8b; } .warn { color: #ffc24d; }
+  textarea { width: 100%; box-sizing: border-box; height: 120px; background: #0a0a0f; color: #b9f5c8; border: 1px solid #2a2a38; border-radius: 8px; font: 12px ui-monospace, monospace; padding: 8px; }
+  #status { font-weight: 600; margin: 8px 0; }
+</style>
+</head>
+<body>
+<h1>Mi Cubitt · Enviar notificación 👋</h1>
+<p class="sub">La primera función de tu propia "app". Escribe un texto y se lo mandamos al reloj como notificación. Cierra la app Cubitt Pro antes de conectar.</p>
+
+<section>
+  <h2>1 · Conexión</h2>
+  <div id="support"></div>
+  <button id="btnName">① Buscar «Cubitt / Aura»</button>
+  <button id="btnAll" style="background:#1a1a28;border-style:dashed">② Mostrar todos los dispositivos</button>
+  <div id="status">Sin conectar</div>
+</section>
+
+<section>
+  <h2>2 · Mensaje</h2>
+  <label>Título (quién)</label>
+  <input id="titulo" value="Claude">
+  <label>Texto</label>
+  <input id="cuerpo" value="Hola desde Claude 👋">
+  <button id="btnSend" class="go" disabled>Enviar al reloj</button>
+</section>
+
+<section>
+  <h2>Registro</h2>
+  <textarea id="log" readonly></textarea>
+  <button id="btnCopy">Copiar registro</button>
+</section>
+
+<script>
+"use strict";
+const SVC = 0x0ff0;
+const CH_WRITE = "00000001-0000-1000-8000-00805f9b34fb";
+const CH_NOTIFY = "00000002-0000-1000-8000-00805f9b34fb";
+const $ = id => document.getElementById(id);
+const toHex = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+let chW=null, chN=null, device=null, busy=false, nid=0x50;
+function log(s){const t=$("log");t.value+=new Date().toISOString().slice(11,19)+" "+s+"\n";t.scrollTop=t.scrollHeight;}
+function status(s,c){$("status").textContent=s;$("status").className=c||"";}
+
+function crc16(b){let crc=0xffff;for(const x of b){crc^=x<<8;for(let i=0;i<8;i++)crc=(crc&0x8000)?((crc<<1)^0x1021)&0xffff:(crc<<1)&0xffff;}return crc;}
+function varint(n){const o=[];while(true){let b=n&0x7f;n>>>=7;o.push(n?b|0x80:b);if(!n)break;}return o;}
+function field(f,bytes){return [...varint(f<<3|2),...varint(bytes.length),...bytes];}
+function fvar(f,v){return [...varint(f<<3|0),...varint(v)];}
+const enc=s=>Array.from(new TextEncoder().encode(s));
+
+// Construye el frame de notificación (cmd 01 13) descifrado del protocolo real
+function buildNotif(title,body){
+  let pb=[...fvar(1,2),...fvar(2,0),...fvar(3,0),...fvar(4,9)];
+  pb=pb.concat(field(5,enc(title)), field(6,enc(body)), field(8,enc("com.whatsapp")), field(9,enc("claude"+(nid))));
+  const total=11+pb.length+2;
+  const len=[total-2&0xff,(total-2)>>8&0xff,(total-2)>>16&0xff,(total-2)>>24&0xff];
+  let frame=[0xc1, nid&0x7f, 0x01,0x01, 0x01,0x13, ...len, 0x00, ...pb];
+  const c=crc16(frame); frame.push(c&0xff, c>>8&0xff);
+  nid=(nid+1)&0x7f || 1;
+  return Uint8Array.from(frame);
+}
+
+async function connectTo(opts){
+  status("Buscando…");
+  device=await navigator.bluetooth.requestDevice(opts);
+  log("Elegido: "+(device.name||"(sin nombre)"));
+  device.addEventListener("gattserverdisconnected",()=>{chW=chN=null;status("Desconectado","warn");refresh();});
+  status("Conectando…");
+  const gatt=await device.gatt.connect();
+  let svc;
+  try{svc=await gatt.getPrimaryService(SVC);}catch(e){throw new Error("No es el reloj (sin servicio 0x0FF0). Prueba otro.");}
+  chW=await svc.getCharacteristic(CH_WRITE);
+  chN=await svc.getCharacteristic(CH_NOTIFY);
+  await chN.startNotifications();
+  chN.addEventListener("characteristicvaluechanged",ev=>{
+    const v=new Uint8Array(ev.target.value.buffer);log("RX "+toHex(v));
+  });
+  status("Conectado a "+(device.name||"el reloj")+" ✓","ok");refresh();
+}
+function refresh(){$("btnSend").disabled=!(chW&&!busy);}
+async function guard(fn){if(busy)return;busy=true;refresh();try{await fn();}catch(e){status("Error: "+e.message,"bad");log("ERROR "+e.message);}busy=false;refresh();}
+
+$("support").innerHTML = navigator.bluetooth
+  ? '<div class="row"><span>Bluetooth web</span><span class="ok">disponible ✓</span></div>'
+  : '<div class="row"><span>Bluetooth web</span><span class="bad">usa Chrome en Android por https</span></div>';
+$("btnName").disabled=$("btnAll").disabled=!navigator.bluetooth;
+
+$("btnName").onclick=()=>guard(()=>connectTo({filters:[{namePrefix:"Cubitt"},{namePrefix:"CUBITT"},{namePrefix:"Aura"},{namePrefix:"AURA"}],optionalServices:[SVC]}));
+$("btnAll").onclick=()=>guard(()=>connectTo({acceptAllDevices:true,optionalServices:[SVC]}));
+$("btnSend").onclick=()=>guard(async()=>{
+  const t=$("titulo").value||"Claude", b=$("cuerpo").value||"Hola";
+  const frame=buildNotif(t,b);
+  log("TX "+toHex(frame));
+  await chW.writeValueWithResponse(frame);
+  status("Enviado ✓ — mira el reloj","ok");
+  log("Enviado. Si el reloj no lo muestra, puede que tengas desactivadas las notificaciones de WhatsApp en el reloj.");
+});
+$("btnCopy").onclick=async()=>{try{await navigator.clipboard.writeText($("log").value);status("Copiado ✓","ok");}catch(e){$("log").select();}};
+</script>
+</body>
+</html>
